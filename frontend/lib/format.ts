@@ -72,8 +72,8 @@ export function evidenceSourceTypeText(value: string | null | undefined) {
   return mapping[value || ""] || value || "未知证据";
 }
 
-export function evidenceAvailabilityText(item: { available?: boolean; ocr_status?: string }) {
-  if (item.available) return "已提取";
+export function evidenceAvailabilityText(item: { available?: boolean; ocr_status?: string; metadata?: Record<string, unknown> }) {
+  const status = item.metadata?.ocr_status ?? item.ocr_status;
   const mapping: Record<string, string> = {
     success: "识别成功",
     failed: "识别失败",
@@ -82,7 +82,8 @@ export function evidenceAvailabilityText(item: { available?: boolean; ocr_status
     not_provided: "未提供",
     limited: "证据有限"
   };
-  return mapping[item.ocr_status || "limited"] || item.ocr_status || "证据有限";
+  if (typeof status === "string" && mapping[status]) return mapping[status];
+  return item.available ? "已提取" : "证据有限";
 }
 
 export function stageStatusText(value: string | null | undefined) {

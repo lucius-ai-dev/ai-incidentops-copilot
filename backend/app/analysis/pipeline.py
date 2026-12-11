@@ -6,6 +6,7 @@ from app.analysis.contracts import (
     AnalysisRunDiff,
     AnalysisRunResult,
     EvidenceBundle,
+    RetrievalResult,
     ResolutionProposal,
     ResolutionStep,
 )
@@ -29,6 +30,7 @@ from app.retrieval.service import (
     threshold_evidence,
 )
 from app.triage.factory import get_triage_provider
+from app.triage.rule_provider import RuleFallbackTriageProvider
 
 
 def _latest_attachment(attachments: list[TicketAttachment], file_type: AttachmentFileType) -> TicketAttachment | None:
@@ -89,7 +91,7 @@ class IncidentAnalysisPipeline:
             if screenshot_attachment:
                 ocr_attempted = True
                 ocr_evidence = build_ocr_evidence(screenshot_attachment.file_name, screenshot_attachment.file_path, str(screenshot_attachment.id))
-                ocr_failed = ocr_evidence.metadata.get("ocr_status") in {"failed", "unavailable"}
+                ocr_failed = not ocr_evidence.available
                 if ocr_failed:
                     stage.degrade(str(ocr_evidence.metadata.get("error") or ocr_evidence.metadata.get("ocr_status") or "ocr_failed"))
                 evidence_items.append(ocr_evidence)
@@ -101,15 +103,10 @@ class IncidentAnalysisPipeline:
         }
 
         with self.trace.stage("pre_classification", provider="rule_fallback"):
-            provider = get_triage_provider()
-            empty_retrieval = retrieval_result_from_candidates(
-                prepare_retrieval_context(self.session, "", None, [], force_fallback=True),
-                [],
-                [],
-            )
-            preliminary = provider.decide(ticket.title, ticket.description, ticket.user_category, ticket.urgency, evidence_bundle, empty_retrieval)
+            empty_retrieval = RetrievalResult(retrieval_mode="not_used", insufficient_evidence=True, threshold=self.settings.min_evidence_threshold)
+            preliminary = RuleFallbackTriageProvider().decide(ticket.title, ticket.description, ticket.user_category, ticket.urgency, evidence_bundle, empty_retrieval)
 
-        query = "\n".join(item.excerpt for item in evidence_items if item.excerpt)
+        query = "\n".join(item.excerpt for item in evidence_items if item.available and item.excerpt)
         keywords = [tag for item in evidence_items for tag in item.signal_tags]
         with self.trace.stage("retrieval_prepare", provider="local hybrid retrieval", input_summary=f"query_chars={len(query)}") as stage:
             retrieval_context = prepare_retrieval_context(
@@ -160,6 +157,7 @@ class IncidentAnalysisPipeline:
                 stage.degrade("insufficient_evidence")
             stage.output(f"final_sources={len(final_sources)} threshold={retrieval.threshold}")
 
+        provider = get_triage_provider()
         with self.trace.stage("final_triage", provider=provider.provider) as stage:
             decision = provider.decide(ticket.title, ticket.description, ticket.user_category, ticket.urgency, evidence_bundle, retrieval)
             if decision.fallback_reason:
@@ -225,7 +223,7 @@ class IncidentAnalysisPipeline:
             stages=self.trace.stages,
             previous_diff=previous_diff,
             provider_status={
-                "embedding": self.settings.embedding_provider,
+                "embedding": retrieval_context.backend.provider,
                 "reranker": self.settings.reranker_provider,
                 "triage": decision.provider,
                 "ocr": self.settings.ocr_provider,

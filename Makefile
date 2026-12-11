@@ -1,12 +1,16 @@
 PY=.venv/bin/python
 
-.PHONY: setup migrate seed ingest test lint evaluate run backend frontend ci
+.PHONY: setup migrate seed reset-demo ingest test smoke lint evaluate run backend frontend ci
 
 setup:
 	cd backend && python3.11 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
-	cd frontend && npm install
+	cd frontend && npm ci
 
 seed:
+	cd backend && .venv/bin/alembic upgrade head && $(PY) -m app.seed
+
+reset-demo:
+	@test "$(CONFIRM)" = RESET || (echo "将清空演示数据。确认后使用 make reset-demo CONFIRM=RESET"; exit 1)
 	cd backend && .venv/bin/alembic upgrade head && $(PY) -m app.seed --reset
 
 ingest:
@@ -22,6 +26,9 @@ test:
 lint:
 	cd backend && .venv/bin/ruff check .
 	cd frontend && npm run lint
+
+smoke:
+	cd backend && $(PY) -m pytest tests/e2e/test_api_rbac.py -k incident_review_workflow
 
 evaluate:
 	cd backend && $(PY) -m app.scripts.evaluate

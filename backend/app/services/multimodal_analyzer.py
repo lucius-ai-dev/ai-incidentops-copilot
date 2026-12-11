@@ -2,6 +2,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from app.core.config import get_settings
+
 try:
     from PIL import Image
 except Exception:  # pragma: no cover
@@ -71,23 +73,25 @@ def analyze_screenshot_with_vision_model(file_name: str | None, file_path: str |
             "error": None,
             "summary": "未上传截图",
         }
-    if Image is None or pytesseract is None:
+    settings = get_settings()
+    disabled = settings.ocr_provider == "disabled"
+    if disabled or Image is None or pytesseract is None:
         return {
             "screenshot_attached": True,
-            "ocr_provider": "pytesseract",
+            "ocr_provider": settings.ocr_provider,
             "ocr_status": "unavailable",
             "extracted_text": "",
             "confidence": None,
             "detected_keywords": [],
             "detected_error_codes": [],
-            "error": "Pillow 或 pytesseract 未安装，截图 OCR 已降级。",
+            "error": "配置已关闭 OCR。" if disabled else "Pillow 或 pytesseract 未安装，截图 OCR 已降级。",
             "summary": "截图已上传，但 OCR 组件不可用，未提取视觉文本证据。",
         }
     try:
         if not file_path:
             raise FileNotFoundError("截图路径为空，无法执行 OCR")
-        image = Image.open(file_path)
-        data = pytesseract.image_to_data(image, lang="eng+chi_sim", output_type=pytesseract.Output.DICT)
+        with Image.open(file_path) as image:
+            data = pytesseract.image_to_data(image, lang="+".join(settings.ocr_required_language_list), output_type=pytesseract.Output.DICT)
         words: list[str] = []
         confidences: list[float] = []
         for text, conf in zip(data.get("text", []), data.get("conf", [])):

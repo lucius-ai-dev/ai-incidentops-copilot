@@ -3,7 +3,6 @@ import Link from "next/link";
 
 import { AppShell } from "@/components/AppShell";
 import { SeverityBadge, StatusBadge } from "@/components/Badge";
-import { LocalDate } from "@/components/LocalDate";
 import { StatCard } from "@/components/StatCard";
 import { serverFetch } from "@/lib/server-api";
 import type { KnowledgeBaseArticle, Ticket } from "@/types";
@@ -26,7 +25,7 @@ export default async function RequesterDashboardPage() {
         <StatCard label="我的工单总数" value={tickets.length} icon={LifeBuoy} hint="按当前演示身份统计" />
         <StatCard label="处理中工单数" value={inProgress} icon={Clock3} hint="已分诊和处理中" />
         <StatCard label="已解决工单数" value={resolved} icon={CheckCircle2} hint="已解决或已关闭" />
-        <StatCard label="等待反馈工单数" value={waiting} icon={FilePlus2} hint="等待服务台分诊" />
+        <StatCard label="待分诊工单数" value={waiting} icon={FilePlus2} hint="等待服务台分诊" />
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_360px]">
@@ -38,6 +37,7 @@ export default async function RequesterDashboardPage() {
             </Link>
           </div>
           <div className="divide-y divide-line">
+            {!recent.length && <p className="px-5 py-4 text-sm text-muted">暂无工单记录。</p>}
             {recent.map((ticket) => (
               <Link key={ticket.id} href={`/requester/tickets/${ticket.id}`} className="grid gap-3 px-5 py-4 hover:bg-slate-50 md:grid-cols-[1fr_110px_90px_88px] md:items-center">
                 <div>
@@ -68,7 +68,6 @@ export default async function RequesterDashboardPage() {
               </Link>
             ))}
           </div>
-          <p className="mt-4 text-xs text-muted">最近同步：<LocalDate value={new Date().toISOString()} /></p>
         </section>
       </div>
     </AppShell>

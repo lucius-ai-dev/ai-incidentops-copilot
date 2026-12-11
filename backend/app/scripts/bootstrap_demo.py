@@ -15,13 +15,13 @@ def main() -> None:
         user_count = session.exec(select(func.count()).select_from(User)).one()
         ticket_count = session.exec(select(func.count()).select_from(Ticket)).one()
         kb_count = session.exec(select(func.count()).select_from(KnowledgeBaseArticle)).one()
-        if user_count < 8 or ticket_count < 30 or kb_count < 12:
-            seed(reset=bool(user_count or ticket_count or kb_count), ensure_schema=False, rebuild_index=True)
+        if not any((user_count, ticket_count, kb_count)):
+            seed(ensure_schema=False, rebuild_index=True)
             print(
                 json.dumps(
                     {
                         "bootstrap": "seeded_demo_data_and_index",
-                        "reason": "missing_or_partial_demo_fixture",
+                        "reason": "empty_demo_database",
                         "previous_counts": {
                             "users": user_count,
                             "tickets": ticket_count,

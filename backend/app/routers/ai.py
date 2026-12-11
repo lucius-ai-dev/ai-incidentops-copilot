@@ -50,6 +50,9 @@ def update_review(
     if ticket is None:
         raise HTTPException(status_code=404, detail="关联工单不存在")
 
+    if payload.status == AIReviewStatus.overridden and not (payload.correction_reason or "").strip():
+        raise HTTPException(status_code=422, detail="人工覆盖需要填写修正理由")
+
     review.corrected_category = payload.corrected_category
     review.corrected_severity = payload.corrected_severity
     review.correction_reason = payload.correction_reason

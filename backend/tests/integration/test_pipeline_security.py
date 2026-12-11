@@ -38,6 +38,24 @@ def test_index_stale_then_rebuild_ready(tmp_path: Path):
     assert after["ready"] is True
 
 
+def test_bootstrap_preserves_small_existing_workspace(tmp_path, monkeypatch):
+    from app.scripts import bootstrap_demo
+
+    session = _session()
+    user = User(id=1, name="演示员工", email="fixture@example.com", role=UserRole.requester, department="研发")
+    session.add(user)
+    session.add(Ticket(requester_id=1, title="保留我的工单", description="测试", user_category="其他", urgency="中"))
+    session.commit()
+    monkeypatch.setattr(bootstrap_demo, "engine", session.get_bind())
+    monkeypatch.setattr(bootstrap_demo, "DEFAULT_INDEX_DIR", tmp_path)
+    def reject_seed(**kwargs):
+        raise AssertionError("非空工作区不应自动导入种子数据")
+
+    monkeypatch.setattr(bootstrap_demo, "seed", reject_seed)
+    bootstrap_demo.main()
+    assert [ticket.title for ticket in session.exec(select(Ticket)).all()] == ["保留我的工单"]
+
+
 def test_pipeline_trace_redacts_sensitive_log_tokens(tmp_path: Path, monkeypatch):
     import app.services.rag_service as rag_service
 
@@ -175,3 +193,26 @@ def test_log_attachment_does_not_trigger_ocr_review_reason(tmp_path: Path, monke
     audit = session.exec(select(AIAnalysisAudit).where(AIAnalysisAudit.ticket_id == ticket.id)).first()
 
     assert "ocr_failed_or_unavailable" not in audit.final_decision["review_reasons"]
+
+
+def test_empty_screenshot_triggers_review_without_diagnostic_excerpt(tmp_path, monkeypatch):
+    from app.evidence import ocr
+    from app.services import rag_service
+
+    session = _session()
+    monkeypatch.setattr(rag_service, "DEFAULT_INDEX_DIR", tmp_path)
+    monkeypatch.setattr(ocr, "analyze_screenshot_with_vision_model", lambda *args: {
+        "ocr_status": "no_text_detected", "extracted_text": "", "error": None,
+    })
+    ticket = Ticket(requester_id=1, title="页面异常", description="见附件", user_category="其他", urgency="中")
+    session.add(ticket)
+    session.commit()
+    session.add(TicketAttachment(ticket_id=ticket.id, file_name="blank.png", file_path="blank.png", file_type=AttachmentFileType.screenshot))
+    session.commit()
+    asyncio.run(reanalyze_ticket(session, ticket.id))
+    audit = session.exec(select(AIAnalysisAudit)).one()
+    image = next(e for e in audit.evidence if e["source_type"] == "ocr")
+    assert not image["available"] and not image["excerpt"]
+    assert "ocr_failed_or_unavailable" in audit.final_decision["review_reasons"]
+    extraction = next(s for s in audit.stage_traces if s["name"] == "evidence_extraction")
+    assert extraction["status"] == "degraded" and extraction["error"] == "no_text_detected"

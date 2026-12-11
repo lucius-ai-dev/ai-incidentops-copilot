@@ -1,7 +1,6 @@
 import argparse
 import hashlib
 from datetime import timedelta
-from pathlib import Path
 
 from sqlalchemy import delete
 from sqlmodel import Session, func, select
@@ -31,7 +30,7 @@ from app.services.ticket_service import analyze_ticket
 from app.services.rag_service import DEFAULT_INDEX_DIR, rebuild_kb_index
 
 
-UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
+UPLOAD_DIR = get_settings().upload_dir
 
 
 KB_ARTICLES = [

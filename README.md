@@ -194,18 +194,22 @@ cd backend
 
 ## 本地运行
 
+后端使用 Python 3.11，前端构建和 CI 使用 Node.js 22。以下两组命令分别在项目根目录的新终端中执行。
+
 ```bash
 # 后端
 cd backend
 python3.11 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/alembic upgrade head
-.venv/bin/python -m app.seed --reset
+.venv/bin/python -m app.seed
 .venv/bin/python -m uvicorn app.main:app --reload
+```
 
+```bash
 # 前端
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -239,6 +243,10 @@ docker compose up --build
 `GET /api/health/ready` 会真实探测 OCR 状态：`pytesseract` Python 包、Tesseract 可执行文件、已安装语言、必需语言、就绪状态和降级原因。OCR 不可用时接口仍返回 200，但整体 `status` 为 `degraded`，表示服务可运行但截图 OCR 会降级。
 
 ## 本地端到端演示
+
+在项目根目录运行 `make seed` 可以初始化空库，已有种子数据时会跳过。安装开发依赖后，运行 `make smoke` 可在内存数据库和临时目录完成一次 API 验收：员工提交 VPN 日志、检查脱敏证据与知识库引用、管理员批准复核。日常展示使用下方 Docker 启动流程。
+
+Docker 启动时，仅在用户、工单和知识库文章三张表均为空时初始化演示数据。已有工作区按原有记录启动，索引过期时重新构建。
 
 ### 启动环境
 

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { normalizeApiDate, reviewReasonDisplay, reviewReasonText } from "../lib/format";
+import { evidenceAvailabilityText, normalizeApiDate, reviewReasonDisplay, reviewReasonText } from "../lib/format";
+
+test("OCR badges read current audit metadata and older flat records", () => {
+  assert.equal(evidenceAvailabilityText({ metadata: { ocr_status: "no_text_detected" } }), "未识别到文字");
+  assert.equal(evidenceAvailabilityText({ ocr_status: "failed" }), "识别失败");
+  assert.equal(evidenceAvailabilityText({ available: true }), "已提取");
+});
 
 test("normalizeApiDate treats naive API datetime as UTC", () => {
   assert.equal(normalizeApiDate("2026-06-29 15:31:00"), "2026-06-29T15:31:00Z");

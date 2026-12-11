@@ -26,9 +26,9 @@ from app.models import (
 from app.schemas import TicketUpdate
 
 
-UPLOAD_DIR = Path(__file__).resolve().parents[1] / "uploads"
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS = get_settings()
+UPLOAD_DIR = SETTINGS.upload_dir
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def _safe_file_name(file_name: str) -> str:
@@ -143,7 +143,7 @@ def analyze_ticket(session: Session, ticket: Ticket, event_type: str = "ai_triag
     candidate_sources = [source.metadata for source in run.retrieval.candidates]
     source_chunk_ids = run.triage.supported_by_chunk_ids
     provider = run.triage.provider
-    retrieval_mode = f"{run.retrieval.retrieval_mode}; {SETTINGS.embedding_provider}; {SETTINGS.reranker_provider}"
+    retrieval_mode = f"{run.retrieval.retrieval_mode}; {run.provider_status['embedding']}; {run.provider_status['reranker']}"
     ticket.predicted_category = run.triage.predicted_category
     ticket.severity = TicketSeverity(run.triage.severity)
     ticket.confidence = run.triage.confidence
@@ -215,9 +215,7 @@ def analyze_ticket(session: Session, ticket: Ticket, event_type: str = "ai_triag
             )
             session.add(_timeline(ticket.id, "ai_review_required", "系统判定该工单需要管理员人工复核：" + "、".join(run.triage.review_reasons)))
 
-    session.commit()
-    session.refresh(ticket)
-    return {
+    result = {
         "ticket_id": ticket.id,
         "predicted_category": ticket.predicted_category,
         "severity": ticket.severity,
@@ -231,6 +229,8 @@ def analyze_ticket(session: Session, ticket: Ticket, event_type: str = "ai_triag
         "run_id": run.run_id,
         "trace_id": run.trace_id,
     }
+    session.commit()
+    return result
 
 
 async def create_ticket_with_ai(
@@ -266,21 +266,22 @@ async def create_ticket_with_ai(
         status=TicketStatus.open,
     )
     session.add(ticket)
-    session.commit()
-    session.refresh(ticket)
-
-    attachments: list[TicketAttachment] = []
-    if screenshot and screenshot.filename:
-        attachments.append(await save_upload_file(ticket.id, screenshot))
-    if log_file and log_file.filename:
-        attachments.append(await save_upload_file(ticket.id, log_file))
-    for attachment in attachments:
-        session.add(attachment)
-    session.commit()
-
-    session.add(_timeline(ticket.id, "created", f"{requester.name} 提交工单"))
-    session.commit()
-    return analyze_ticket(session, ticket, event_type="ai_triaged")
+    saved_paths: list[Path] = []
+    try:
+        session.flush()
+        for upload in (screenshot, log_file):
+            if upload and upload.filename:
+                attachment = await save_upload_file(ticket.id, upload)
+                saved_paths.append(Path(attachment.file_path))
+                session.add(attachment)
+        session.add(_timeline(ticket.id, "created", f"{requester.name} 提交工单"))
+        session.flush()
+        return analyze_ticket(session, ticket, event_type="ai_triaged")
+    except Exception:
+        session.rollback()
+        for path in saved_paths:
+            path.unlink(missing_ok=True)
+        raise
 
 
 def get_ticket_detail(session: Session, ticket_id: int) -> dict[str, Any]:

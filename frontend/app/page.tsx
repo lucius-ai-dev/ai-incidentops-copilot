@@ -1,9 +1,9 @@
-import { ArrowRight, Bot, Boxes, BrainCircuit, FileText, ShieldCheck } from "lucide-react";
-import Link from "next/link";
+import { Bot, Boxes, BrainCircuit, FileText, ShieldCheck } from "lucide-react";
+import { DemoEntryButtons } from "@/components/DemoPersonaSwitcher";
 
 import { serverFetch } from "@/lib/server-api";
 import { percent, severityText } from "@/lib/format";
-import type { AnalyticsSummary, Ticket } from "@/types";
+import type { Ticket } from "@/types";
 
 export const dynamic = "force-dynamic";
 
@@ -16,18 +16,15 @@ const features = [
 
 async function safeLoad() {
   try {
-    const [summary, tickets] = await Promise.all([
-      serverFetch<AnalyticsSummary>("/api/analytics/summary"),
-      serverFetch<Ticket[]>("/api/tickets")
-    ]);
-    return { summary, tickets: tickets.slice(0, 3) };
+    const tickets = await serverFetch<Ticket[]>("/api/tickets");
+    return { count: tickets.length, tickets: tickets.slice(0, 3) };
   } catch {
-    return { summary: null, tickets: [] as Ticket[] };
+    return { count: null, tickets: [] as Ticket[] };
   }
 }
 
 export default async function LandingPage() {
-  const { summary, tickets } = await safeLoad();
+  const { count, tickets } = await safeLoad();
   return (
     <main className="min-h-screen bg-[#f5f7fb]">
       <section className="relative overflow-hidden border-b border-line bg-white">
@@ -43,22 +40,12 @@ export default async function LandingPage() {
             <p className="mt-6 max-w-3xl text-base leading-8 text-muted">
               面向 IT 运维与安全场景，支持问题提交、附件上传、工单流转、处理任务、人工复核、分析记录和数据看板；分析链路从用户描述、运行日志和截图中提取并脱敏关键信息，再通过混合检索查询知识库并生成带证据的结论。
             </p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link href="/requester/dashboard" className="inline-flex items-center gap-2 rounded-md bg-cyan-600 px-5 py-3 text-sm font-semibold text-white shadow-soft hover:bg-cyan-700">
-                用户报障端
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-              <Link href="/admin/dashboard" className="inline-flex items-center gap-2 rounded-md border border-line bg-white px-5 py-3 text-sm font-semibold text-slate-800 shadow-sm hover:bg-slate-50">
-                管理后台
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
+            <DemoEntryButtons />
           </div>
           <div className="rounded-lg border border-line bg-white p-5 shadow-soft">
             <div className="border-b border-line pb-4">
-              <p className="text-sm font-semibold text-slate-500">本地演示数据状态</p>
-              <p className="mt-2 text-3xl font-semibold text-ink">{summary ? summary.total_tickets : "-"}</p>
-              <p className="mt-1 text-sm text-muted">{summary ? "演示工单来自本地 API" : "尚未导入演示数据或后端未启动"}</p>
+              <p className="text-sm font-semibold text-slate-500">当前演示身份可见工单</p>
+              <p className="mt-2 text-3xl font-semibold text-ink">{count ?? "—"}</p>
             </div>
             <div className="mt-5 space-y-4">
               {tickets.length ? tickets.map((ticket) => (
@@ -70,7 +57,7 @@ export default async function LandingPage() {
                 </div>
               )) : (
                 <div className="rounded-md border border-dashed border-line bg-slate-50 px-3 py-6 text-sm text-muted">
-                  运行 `python -m app.seed --reset` 后，这里会展示真实 API 返回的最近工单。
+                  {count === null ? "暂时无法读取工单，请检查服务连接后刷新。" : "当前身份暂无工单。"}
                 </div>
               )}
             </div>

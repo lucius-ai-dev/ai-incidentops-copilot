@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
@@ -8,6 +9,14 @@ from app.database import get_session
 from app.main import app
 from app.models import AIReview, KnowledgeBaseArticle, Ticket, User, UserRole
 from app.services.rag_service import rebuild_kb_index
+
+
+@pytest.fixture(autouse=True)
+def isolate_storage(tmp_path, monkeypatch):
+    from app.services import rag_service, ticket_service
+
+    monkeypatch.setattr(rag_service, "DEFAULT_INDEX_DIR", tmp_path / "index")
+    monkeypatch.setattr(ticket_service, "UPLOAD_DIR", tmp_path)
 
 
 def _client(tmp_path: Path) -> tuple[TestClient, Session]:
@@ -23,10 +32,7 @@ def _client(tmp_path: Path) -> tuple[TestClient, Session]:
     )
     session.add(KnowledgeBaseArticle(title="VPN 无法连接", category="网络连接", summary="vpn", content="VPN cannot connect network timeout", tags=["vpn"]))
     session.commit()
-    import app.services.rag_service as rag_service
-
-    rag_service.DEFAULT_INDEX_DIR = tmp_path / "index"
-    rebuild_kb_index(session, index_dir=rag_service.DEFAULT_INDEX_DIR, force_fallback=True)
+    rebuild_kb_index(session, index_dir=tmp_path / "index", force_fallback=True)
 
     def override_session():
         yield session
@@ -50,6 +56,43 @@ def test_protected_apis_require_demo_persona_header(tmp_path: Path):
     app.dependency_overrides.clear()
 
 
+def test_incident_review_workflow(tmp_path: Path):
+    client, session = _client(tmp_path)
+    employee = {"X-Demo-User-Id": "1"}
+    admin = {"X-Demo-User-Id": "7"}
+    try:
+        response = client.post(
+            "/api/tickets", headers=employee,
+            data={"title": "VPN 连接超时", "description": "VPN cannot connect from home network",
+                  "category": "网络连接", "urgency": "高"},
+            files={"log_file": ("vpn.log", b"ERROR vpn timeout password=fixture-private", "text/plain")},
+        )
+        assert response.status_code == 200, response.text
+        created = response.json()
+        ticket_id = created["ticket_id"]
+        audit = client.get(f"/api/tickets/{ticket_id}/analysis-runs/{created['run_id']}", headers=employee)
+        assert audit.status_code == 200
+        assert "fixture-private" not in audit.text
+        run = audit.json()
+        assert any(e["source_type"] == "log" and e["redacted"] for e in run["evidence"])
+        assert any(s["title"] == "VPN 无法连接" and s["evidence_excerpt"] for s in run["retrieved_sources"])
+        assert "ocr_failed_or_unavailable" not in run["final_decision"]["review_reasons"]
+        review, = client.get("/api/ai/reviews", headers=admin).json()
+        assert review["status"] == "pending" and review["run_id"] == created["run_id"]
+        path = f"/api/ai/reviews/{review['id']}"
+        assert client.patch(path, headers=admin, json={"status": "overridden", "correction_reason": " "}).status_code == 422
+        payload = {"status": "approved", "reviewer_note": "已核对日志和知识库依据"}
+        assert client.patch(path, headers=employee, json=payload).status_code == 403
+        approved = client.patch(path, headers=admin, json=payload)
+        assert approved.status_code == 200 and approved.json()["status"] == "approved"
+        updated, = client.get("/api/ai/reviews", headers=admin).json()
+        assert updated["reviewer_note"] == payload["reviewer_note"]
+    finally:
+        app.dependency_overrides.clear()
+        client.close()
+        session.close()
+
+
 def test_requester_cannot_read_other_ticket(tmp_path: Path):
     client, session = _client(tmp_path)
     ticket = Ticket(requester_id=1, title="VPN cannot connect", description="VPN cannot connect", user_category="网络连接", urgency="中")
@@ -65,6 +108,23 @@ def test_requester_cannot_read_other_ticket(tmp_path: Path):
     assert other.status_code == 403
     assert admin.status_code == 200
     app.dependency_overrides.clear()
+
+
+def test_rejected_second_upload_leaves_no_ticket_or_files(tmp_path: Path):
+    client, session = _client(tmp_path)
+    try:
+        png = (Path(__file__).parents[1] / "fixtures/images/ocr_http_500.png").read_bytes()
+        response = client.post("/api/tickets", headers={"X-Demo-User-Id": "1"},
+                               data={"title": "附件校验", "description": "测试", "category": "其他", "urgency": "中"},
+                               files={"screenshot": ("screen.png", png, "image/png"),
+                                      "log_file": ("bad.log", b"\x00invalid", "application/octet-stream")})
+        assert response.status_code == 400
+        assert client.get("/api/tickets", headers={"X-Demo-User-Id": "1"}).json() == []
+        assert not list(tmp_path.glob("*.png"))
+    finally:
+        app.dependency_overrides.clear()
+        client.close()
+        session.close()
 
 
 def test_ticket_list_scope_differs_for_requesters_and_admin(tmp_path: Path):
